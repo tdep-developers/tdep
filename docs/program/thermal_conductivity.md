@@ -438,14 +438,19 @@ It looks like this
 #### `outfile.thermal_conductivity_grid.hdf5`
 
 This file contains nearly all quantities on the full q-grid.
-Below is a matlab snippet that plots a subset:
+The `frequencies` and `linewidths` datasets both store angular frequencies in
+`rad/s`, even though the `linewidths` unit attribute reads `Hz` in TDEP 25.03.
+Multiply either dataset by `6.582119514e-13` (ℏ in meV·s) to obtain meV.
+For THz, divide either dataset by `2*pi*1e12`.
+
+The MATLAB example below plots a subset:
 
 ```matlab
 
 % file to read from
-fn='outfile.grid_thermal_conductivity.hdf5';
-% convert units to THz from Hz?
-toTHz=1/1E12/2/pi;
+fn='outfile.thermal_conductivity_grid.hdf5';
+% Convert angular frequencies and linewidths from rad/s to THz.
+toTHz=1/(2*pi*1e12);
 
 figure(1); clf; hold on;
 
