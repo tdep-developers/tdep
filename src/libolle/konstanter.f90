@@ -55,13 +55,22 @@ real(flyt), parameter :: lo_hbar_Hartree=lo_hbar_eV*lo_eV_to_Hartree
 real(flyt), parameter :: lo_kb_eV=8.6173303E-5_flyt
 real(flyt), parameter :: lo_kb_Hartree=lo_kb_eV*lo_eV_to_Hartree
 real(flyt), parameter :: lo_kb_Joule=lo_kb_eV*lo_eV_to_Joule
+!> convert time to atomic units
+real(flyt), parameter :: lo_time_au_to_s=lo_hbar_Joule/lo_Hartree_to_Joule
+real(flyt), parameter :: lo_time_s_to_au=1.0_flyt/lo_time_au_to_s
+real(flyt), parameter :: lo_time_au_to_fs=1E15_flyt*lo_time_au_to_s
+real(flyt), parameter :: lo_time_fs_to_au=1.0_flyt/lo_time_au_to_fs
 !> Speed of light in m/s
 real(flyt), parameter :: lo_c_ms=299792458_flyt
+real(flyt), parameter :: lo_c_au=lo_c_ms*1E10_r8*lo_A_to_bohr/lo_time_s_to_au
 !> Atomic and electron mass unit
 real(flyt), parameter :: lo_amu_to_kg=1.660539040E-27_flyt
 real(flyt), parameter :: lo_emu_to_kg=9.10938356E-31_flyt
 real(flyt), parameter :: lo_amu_to_emu=lo_amu_to_kg/lo_emu_to_kg
 real(flyt), parameter :: lo_emu_to_amu=1.0_flyt/lo_amu_to_emu
+!> Vacuum electromagnetic stuff
+real(flyt), parameter :: lo_eps0=1.0_r8/4.0_r8/lo_pi
+real(flyt), parameter :: lo_mu0=4.0_r8*lo_pi/lo_c_au/lo_c_au
 
 !> convert forces in eV/A to atomic units, Hartree/bohr
 real(flyt), parameter :: lo_force_eVA_to_HartreeBohr=lo_eV_to_Hartree/lo_A_to_bohr
@@ -75,11 +84,6 @@ real(flyt), parameter :: lo_pressure_HartreeBohr_to_GPa=1.0_flyt/lo_pressure_GPa
 !> convert pressure in eV/A to atomic units, Hartree/bohr
 real(flyt), parameter :: lo_pressure_eVA_to_HartreeBohr=lo_eV_to_Hartree/(lo_A_to_bohr)**3
 real(flyt), parameter :: lo_pressure_HartreeBohr_to_eVA=1.0_flyt/lo_pressure_eVA_to_HartreeBohr
-!> convert time to atomic units
-real(flyt), parameter :: lo_time_au_to_s=lo_hbar_Joule/lo_Hartree_to_Joule
-real(flyt), parameter :: lo_time_s_to_au=1.0_flyt/lo_time_au_to_s
-real(flyt), parameter :: lo_time_au_to_fs=1E15_flyt*lo_time_au_to_s
-real(flyt), parameter :: lo_time_fs_to_au=1.0_flyt/lo_time_au_to_fs
 !> convert velocities
 real(flyt), parameter :: lo_velocity_au_to_ms=lo_bohr_to_m/lo_time_au_to_s
 real(flyt), parameter :: lo_velocity_ms_to_au=1.0_flyt/lo_velocity_au_to_ms

@@ -543,7 +543,7 @@ module subroutine dynamicalmatrix(fc, p, qpoint, dynamical_matrix, mem, dynamica
         end select
 
         ! Are we at Gamma and should add the non-analytical term?
-        if (lo_sqnorm(qpoint%r) .lt. lo_sqtol) then
+        if (lo_sqnorm(qpoint%r) .lt. lo_sqtol*1E-6_r8 ) then
             if (present(skipnonanalytical)) then
                 if (skipnonanalytical) then
                     nonanalytical = .false.
