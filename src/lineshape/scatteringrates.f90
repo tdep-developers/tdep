@@ -423,7 +423,9 @@ subroutine generate(sr, qpoint, ompoint, gpoint, qp, dr, uc, fc, fct, isoscatter
             !> these hold the partial contractions. See the note at the first
             !> use below.
             complex(r8), dimension(:, :), allocatable :: xc1, xc2, xcm
-            integer :: q, b1, b2, b3, ctr, l
+            complex(r8), dimension(:), allocatable :: xv2, xvm
+            logical :: owner
+            integer :: q, b1, b2, b3, ctr, l, i
 
             ! Some space
             t0 = walltime()
@@ -438,7 +440,7 @@ subroutine generate(sr, qpoint, ompoint, gpoint, qp, dr, uc, fc, fct, isoscatter
                 ! temporary array for scattering rates
                 allocate (psi_3ph_tmp(dr%n_mode, dr%n_mode, dr%n_mode))
                 psi_3ph_tmp = 0.0_r8
-                allocate (xc1(dr%n_mode**2, dr%n_mode), xc2(dr%n_mode, dr%n_mode), xcm(dr%n_mode, dr%n_mode))
+                allocate (xc1(dr%n_mode**2, dr%n_mode), xv2(dr%n_mode), xvm(dr%n_mode))
 
                 ctr = 0
                 l = 0
@@ -465,25 +467,30 @@ subroutine generate(sr, qpoint, ompoint, gpoint, qp, dr, uc, fc, fct, isoscatter
                     ! At Gamma q3 = -q2, so the third eigenvector is the conjugate of
                     ! the second. ptf arrives first index slowest, so it is already the
                     ! n_mode^2 by n_mode matrix each step needs.
-                    call zgemm('N', 'N', dr%n_mode**2, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
-                               fh%ptf_phi, dr%n_mode**2, fh%ugv1, dr%n_mode, (0.0_r8, 0.0_r8), xc1, dr%n_mode**2)
-                    do b1 = 1, dr%n_mode
-                        ! MPI division, now by b1: the work per b1 is two matrix
-                        ! multiplies rather than n_mode^2 dot products.
-                        l = l + 1
-                        if (mod(l, mw%n) .eq. mw%r) then
-                            call zgemm('N', 'N', dr%n_mode, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
-                                       xc1(:, b1), dr%n_mode, fh%ugv2(:, :, q), dr%n_mode, &
-                                       (0.0_r8, 0.0_r8), xc2, dr%n_mode)
-                            call zgemm('C', 'N', dr%n_mode, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
-                                       fh%ugv2(:, :, q), dr%n_mode, xc2, dr%n_mode, &
-                                       (0.0_r8, 0.0_r8), xcm, dr%n_mode)
-                            do b2 = 1, dr%n_mode
-                            do b3 = 1, dr%n_mode
-                                psi_3ph_tmp(b1, b2, b3) = xcm(b3, b2)
-                            end do
-                            end do
+                    !
+                    ! The (b1,b2) pairs are divided over ranks; xc1 = ptf u1 is formed
+                    ! only on ranks that own a pair of this q.
+                    owner = .false.
+                    do i = 1, dr%n_mode**2
+                        if (mod(l + i, mw%n) .eq. mw%r) then
+                            owner = .true.
+                            exit
                         end if
+                    end do
+                    if (owner) then
+                        call zgemm('N', 'N', dr%n_mode**2, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
+                                   fh%ptf_phi, dr%n_mode**2, fh%ugv1, dr%n_mode, (0.0_r8, 0.0_r8), xc1, dr%n_mode**2)
+                    end if
+                    do b1 = 1, dr%n_mode
+                        do b2 = 1, dr%n_mode
+                            l = l + 1
+                            if (mod(l, mw%n) .ne. mw%r) cycle
+                            call zgemv('N', dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), xc1(:, b1), dr%n_mode, &
+                                       fh%ugv2(:, b2, q), 1, (0.0_r8, 0.0_r8), xv2, 1)
+                            call zgemv('C', dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), fh%ugv2(:, :, q), dr%n_mode, &
+                                       xv2, 1, (0.0_r8, 0.0_r8), xvm, 1)
+                            psi_3ph_tmp(b1, b2, :) = xvm
+                        end do
 
                         if (verbosity .gt. 0) then
                             ctr = ctr + 1
@@ -507,7 +514,7 @@ subroutine generate(sr, qpoint, ompoint, gpoint, qp, dr, uc, fc, fct, isoscatter
                     end if
                 end do
                 deallocate (psi_3ph_tmp)
-                deallocate (xc1, xc2, xcm)
+                deallocate (xc1, xv2, xvm)
             else
                 ! Not at Gamma, have to calculate all of them
                 ! Space for matrix elements
@@ -515,9 +522,12 @@ subroutine generate(sr, qpoint, ompoint, gpoint, qp, dr, uc, fc, fct, isoscatter
                 sr%psi_3ph = 0.0_r8
                 allocate (xc1(dr%n_mode**2, dr%n_mode), xc2(dr%n_mode, dr%n_mode), xcm(dr%n_mode, dr%n_mode))
 
-                ctr = 0
                 l = 0
                 do q = 1, qp%n_full_point
+                    ! Divided over q: the owning rank does the half-transform and
+                    ! the whole contraction for its q-points.
+                    l = l + 1
+                    if (mod(l, mw%n) .ne. mw%r) cycle
                     ! fetch q-vectors
                     qv2 = qp%ap(q)%r
                     qv3 = qvec3(:, q)
@@ -531,28 +541,24 @@ subroutine generate(sr, qpoint, ompoint, gpoint, qp, dr, uc, fc, fct, isoscatter
                     call zgemm('N', 'N', dr%n_mode**2, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
                                fh%ptf_phi, dr%n_mode**2, fh%ugv1, dr%n_mode, (0.0_r8, 0.0_r8), xc1, dr%n_mode**2)
                     do b1 = 1, dr%n_mode
-                        l = l + 1
-                        if (mod(l, mw%n) .eq. mw%r) then
-                            call zgemm('N', 'N', dr%n_mode, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
-                                       xc1(:, b1), dr%n_mode, fh%ugv2(:, :, q), dr%n_mode, &
-                                       (0.0_r8, 0.0_r8), xc2, dr%n_mode)
-                            call zgemm('T', 'N', dr%n_mode, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
-                                       fh%ugv3(:, :, q), dr%n_mode, xc2, dr%n_mode, &
-                                       (0.0_r8, 0.0_r8), xcm, dr%n_mode)
-                            do b2 = 1, dr%n_mode
-                            do b3 = 1, dr%n_mode
-                                sr%psi_3ph(b1, b2, b3, q) = xcm(b3, b2)
-                            end do
-                            end do
-                        end if
-
-                        if (verbosity .gt. 0) then
-                            ctr = ctr + 1
-                            if (lo_trueNtimes(ctr, 127, qp%n_full_point*dr%n_mode)) then
-                                call lo_progressbar('... threephonon matrixelements', ctr, qp%n_full_point*dr%n_mode, walltime() - t0)
-                            end if
-                        end if
+                        call zgemm('N', 'N', dr%n_mode, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
+                                   xc1(:, b1), dr%n_mode, fh%ugv2(:, :, q), dr%n_mode, &
+                                   (0.0_r8, 0.0_r8), xc2, dr%n_mode)
+                        call zgemm('T', 'N', dr%n_mode, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
+                                   fh%ugv3(:, :, q), dr%n_mode, xc2, dr%n_mode, &
+                                   (0.0_r8, 0.0_r8), xcm, dr%n_mode)
+                        do b2 = 1, dr%n_mode
+                        do b3 = 1, dr%n_mode
+                            sr%psi_3ph(b1, b2, b3, q) = xcm(b3, b2)
+                        end do
+                        end do
                     end do
+
+                    if (verbosity .gt. 0) then
+                        if (lo_trueNtimes(q, 127, qp%n_full_point)) then
+                            call lo_progressbar('... threephonon matrixelements', q, qp%n_full_point, walltime() - t0)
+                        end if
+                    end if
                 end do
                 ! sync across ranks
                 call mw%allreduce('sum', sr%psi_3ph)
