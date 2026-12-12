@@ -252,11 +252,11 @@ subroutine free_energy_thirdorder(uc, fct, qp, dr, temperature, fe3, s3, cv3, qu
         E2 = 0.0_r8
         E3 = 0.0_r8
         do b1 = 1, dr%n_mode
-            if (dr%iq(q1)%omega(b1) .gt. lo_freqtol) &
+            if (dr%iq(q1)%omega(b1) .ge. lo_freqtol) &
                 E1(:, b1) = dr%iq(q1)%egv(:, b1)/sqrt(dr%iq(q1)%omega(b1))
-            if (dr%aq(q2)%omega(b1) .gt. lo_freqtol) &
+            if (dr%aq(q2)%omega(b1) .ge. lo_freqtol) &
                 E2(:, b1) = dr%aq(q2)%egv(:, b1)/sqrt(dr%aq(q2)%omega(b1))
-            if (dr%aq(q3)%omega(b1) .gt. lo_freqtol) &
+            if (dr%aq(q3)%omega(b1) .ge. lo_freqtol) &
                 E3(:, b1) = dr%aq(q3)%egv(:, b1)/sqrt(dr%aq(q3)%omega(b1))
         end do
         call zgemm('N', 'N', dr%n_mode**2, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
