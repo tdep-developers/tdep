@@ -264,8 +264,7 @@ subroutine fourphonon_selfenergy(qpoint, wp, gp, qp, uc, temperature, dr, fcf, d
                 ! Both bands at once: S = bf2^H ptf conj(bf1).
                 !
                 ! ptf already comes out as the n_mode^2 by n_mode^2 matrix this
-                ! reading wants, so no repack. The n_mode^4 scratch array the
-                ! old form needed per mode pair goes away with it.
+                ! reading wants, so no repack.
                 call zgemm('N', 'N', dr%n_mode**2, dr%n_mode, dr%n_mode**2, (1.0_r8, 0.0_r8), &
                            ptf, dr%n_mode**2, bf1c, dr%n_mode**2, (0.0_r8, 0.0_r8), Wm, dr%n_mode**2)
                 call zgemm('C', 'N', dr%n_mode, dr%n_mode, dr%n_mode**2, (1.0_r8, 0.0_r8), &

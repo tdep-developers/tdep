@@ -179,9 +179,9 @@ subroutine free_energy_thirdorder(uc, fct, qp, dr, temperature, fe3, s3, cv3, qu
     !> Helper for Fourier transform of psi3
     complex(r8), dimension(:), allocatable :: ptf
     !> Frequency-scaled eigenvectors of the three q-points, one column per mode,
-    !> the two intermediates of the contraction, and every matrix element of
-    !> this q-pair
-    complex(r8), dimension(:, :), allocatable :: E1, E2, E3, T1, T2, Cm
+    !> and the two intermediates of the contraction
+    complex(r8), dimension(:, :), allocatable :: E1, E2, E3, T1, T2
+    !> Every matrix element of this q-pair
     complex(r8), dimension(:, :, :), allocatable :: c0all
     !> Frequencies, bose-einstein occupation and scattering strength and some other buffer
     real(r8) :: sigma, om1, om2, om3, n2, n3, psisq, f0, f1, plf0, plf1, perm, f2, n1, pref, t0, prefactor
@@ -201,7 +201,6 @@ subroutine free_energy_thirdorder(uc, fct, qp, dr, temperature, fe3, s3, cv3, qu
     call mem%allocate(E3, [dr%n_mode, dr%n_mode], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
     call mem%allocate(T1, [dr%n_mode**2, dr%n_mode], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
     call mem%allocate(T2, [dr%n_mode, dr%n_mode], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
-    call mem%allocate(Cm, [dr%n_mode, dr%n_mode], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
     call mem%allocate(c0all, [dr%n_mode, dr%n_mode, dr%n_mode], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
     call mem%allocate(sigsq, [qp%n_irr_point, dr%n_mode], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
 
@@ -244,13 +243,11 @@ subroutine free_energy_thirdorder(uc, fct, qp, dr, temperature, fe3, s3, cv3, qu
         ! pre-transform the matrix element
         call pretransform_phi3(fct, qp%ap(q2)%r, qp%ap(q3)%r, ptf)
 
-        ! All three bands at once, peeling one index off ptf at a time.
-        !
-        ! Two things to be careful of. There is no conjugation left in the sum:
-        ! the conjg on evp2 and the one dot_product applies to its first argument
-        ! cancel, so putting either back changes the physics. And ptf comes out
-        ! with its first index slowest, which is what lets it be used directly as
-        ! a column-major n_mode^2 by n_mode matrix here.
+        ! All three bands at once, peeling one index off ptf at a time:
+        !   c0all(b3, b2, b1) = sum_ijk Phi_ijk E1_i(b1) E2_j(b2) E3_k(b3),
+        ! with E = egv/sqrt(omega) and no complex conjugate. ptf comes out with its
+        ! first index slowest, so it is used directly as a column-major
+        ! n_mode^2 by n_mode matrix.
         E1 = 0.0_r8
         E2 = 0.0_r8
         E3 = 0.0_r8
@@ -269,8 +266,7 @@ subroutine free_energy_thirdorder(uc, fct, qp, dr, temperature, fe3, s3, cv3, qu
             call zgemm('N', 'N', dr%n_mode, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
                        T1(:, b1), dr%n_mode, E2, dr%n_mode, (0.0_r8, 0.0_r8), T2, dr%n_mode)
             call zgemm('T', 'N', dr%n_mode, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
-                       E3, dr%n_mode, T2, dr%n_mode, (0.0_r8, 0.0_r8), Cm, dr%n_mode)
-            c0all(:, :, b1) = Cm
+                       E3, dr%n_mode, T2, dr%n_mode, (0.0_r8, 0.0_r8), c0all(:, :, b1), dr%n_mode)
         end do
 
         do b1=1, dr%n_mode
@@ -367,7 +363,6 @@ subroutine free_energy_thirdorder(uc, fct, qp, dr, temperature, fe3, s3, cv3, qu
     call mem%deallocate(E3, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
     call mem%deallocate(T1, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
     call mem%deallocate(T2, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
-    call mem%deallocate(Cm, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
     call mem%deallocate(c0all, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
     call mem%deallocate(sigsq, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
 end subroutine

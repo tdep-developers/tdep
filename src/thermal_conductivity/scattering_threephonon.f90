@@ -87,8 +87,8 @@ subroutine compute_threephonon_scattering(il, sr, qp, dr, uc, fct, mcg, rng, &
         call pretransform_phi3(fct, qp%ap(q2)%r, qp%ap(q3)%r, ptf)
 
         ! Same idea as the four-phonon routine: egv1 is fixed for the whole
-        ! call, so fold it into the force constants once per q-pair rather than
-        ! rebuilding the full outer product for every band triple.
+        ! call, so fold it into the force constants once per q-pair,
+        ! ptf1_jk = sum_i Phi_ijk e1_i.
         call zgemv('N', dr%n_mode**2, dr%n_mode, (1.0_r8, 0.0_r8), ptf, dr%n_mode**2, &
                    egv1, 1, (0.0_r8, 0.0_r8), ptf1, 1)
         do b2 = 1, dr%n_mode
@@ -111,9 +111,7 @@ subroutine compute_threephonon_scattering(il, sr, qp, dr, uc, fct, mcg, rng, &
                 call get_dirac(sr, qp, dr, q1, q2, q3, b1, b2, b3, integrationtype, d0, d1)
 
                 ! This is the multiplication of eigv of phonons 1 and 2 and now 3
-                ! And with this, we have the scattering matrix element coming in.
-                ! No conjugation: the old form conjugated evp2 and then let
-                ! dot_product conjugate it straight back again.
+                ! c0 = sum_ijk Phi_ijk e1_i e2_j e3_k, e = egv/sqrt(omega), no complex conjugate.
                 c0 = sum(ptf12*egv3)
                 psisq = threephonon_prefactor*abs(c0*conjg(c0))*mcg%weight
 

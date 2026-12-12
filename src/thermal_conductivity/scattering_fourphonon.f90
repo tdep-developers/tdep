@@ -159,8 +159,7 @@ subroutine compute_fourphonon_scattering(il, sr, qp, dr, uc, fcf, mcg, rng, &
 
                     call get_dirac(sr, qp, dr, q1, q2, q3, q4, b1, b2, b3, b4, integrationtype, d0, d1, d2, d3)
 
-                    ! Last index. No conjugation: the old form conjugated evp3 and
-                    ! then let dot_product conjugate it straight back again.
+                    ! Last index: c0 = sum_ijkl Phi_ijkl e1_i e2_j e3_k e4_l, no complex conjugate.
                     c0 = sum(ptf123*egv4)
                     psisq = fourphonon_prefactor*abs(c0*conjg(c0))*mcg%weight**2
 

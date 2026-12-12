@@ -45,8 +45,6 @@ type flathelper
     complex(r8), dimension(:, :, :), allocatable :: ugv2, ugv3
     !> pre-transformed matrix element
     complex(r8), dimension(:), allocatable :: ptf_phi
-    complex(r8), dimension(:), allocatable :: evp1
-    complex(r8), dimension(:), allocatable :: evp2
 end type
 
 contains
@@ -353,12 +351,6 @@ subroutine generate(sr, qpoint, ompoint, gpoint, qp, dr, uc, fc, fct, isoscatter
             allocate (fh%ptf_phi(dr%n_mode**3))
             fh%ptf_phi = 0.0_r8
 
-            ! Space for outer-producted eigenvectors?
-            allocate (fh%evp1(dr%n_mode**2))
-            allocate (fh%evp2(dr%n_mode**3))
-            fh%evp1 = 0.0_r8
-            fh%evp2 = 0.0_r8
-
             if (verbosity .gt. 0) then
                 t1 = walltime()
                 write (*, *) "... pretransformed and made temporary space (", tochar(t1 - t0), "s)"
@@ -468,13 +460,11 @@ subroutine generate(sr, qpoint, ompoint, gpoint, qp, dr, uc, fc, fct, isoscatter
                     ! get matrix elements for all modes
                     psi_3ph_tmp = 0.0_r8
 
-                    ! One index off ptf at a time.
-                    !
-                    ! The conjugate on the third eigenvector is the zgerc the old
-                    ! comment called a complicated conjugation thingy: at Gamma the
-                    ! third eigenvector is the second one's partner. ptf arrives
-                    ! first index slowest, so it is already the n_mode^2 by n_mode
-                    ! matrix each step needs.
+                    ! One index off ptf at a time:
+                    !   psi_3ph(b1, b2, b3) = sum_ijk Phi_ijk u1_i(b1) u2_j(b2) conj(u2_k(b3)).
+                    ! At Gamma q3 = -q2, so the third eigenvector is the conjugate of
+                    ! the second. ptf arrives first index slowest, so it is already the
+                    ! n_mode^2 by n_mode matrix each step needs.
                     call zgemm('N', 'N', dr%n_mode**2, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
                                fh%ptf_phi, dr%n_mode**2, fh%ugv1, dr%n_mode, (0.0_r8, 0.0_r8), xc1, dr%n_mode**2)
                     do b1 = 1, dr%n_mode
@@ -535,10 +525,9 @@ subroutine generate(sr, qpoint, ompoint, gpoint, qp, dr, uc, fc, fct, isoscatter
                     call pretransform_phi(fct, qv2, qv3, fh%ptf_phi)
                     !call fct%pretransform(qv2,qv3,fh%ptf_phi)
                     ! get matrix elements for all modes
-                    ! Same contraction as the Gamma branch, except the third
-                    ! eigenvector is its own here and enters unconjugated: the
-                    ! zgeru and the conjg on evp2 cancelled against dot_product
-                    ! conjugating its first argument.
+                    ! Same contraction as the Gamma branch, with the third eigenvector
+                    ! its own and no complex conjugate:
+                    !   psi_3ph(b1, b2, b3, q) = sum_ijk Phi_ijk u1_i(b1) u2_j(b2) u3_k(b3).
                     call zgemm('N', 'N', dr%n_mode**2, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
                                fh%ptf_phi, dr%n_mode**2, fh%ugv1, dr%n_mode, (0.0_r8, 0.0_r8), xc1, dr%n_mode**2)
                     do b1 = 1, dr%n_mode

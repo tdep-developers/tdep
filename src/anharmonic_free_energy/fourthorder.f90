@@ -80,12 +80,10 @@ subroutine free_energy_fourthorder(uc, fcf, qp, dr, temperature, df4, s4, cv4, q
         prefactor = qp%ip(q1)%integration_weight*qp%ap(q2)%integration_weight/uc%na
         ! pre-transform the matrix element
         call pretransform_phi4_first(fcf, qp%ip(q1)%r, qp%ap(q2)%r, ptf)
-        ! Both bands at once: psisq = Re( V2^T ptf V1 ).
-        !
-        ! The outer products the band loop kept rebuilding are just the columns of
-        ! V1 and V2, so they only need forming once per q-pair. ptf goes with
-        ! its first index slowest, so it can be used here as a column-major
-        ! n_mode^2 by n_mode^2 matrix without a copy.
+        ! Both bands at once: psisq = Re( V2^T ptf V1 ), with the columns
+        ! V1(:, b1) = vec(e1 e1^H) and V2(:, b2) = vec(e2 e2^H), e = egv/sqrt(omega),
+        ! formed once per q-pair. ptf goes with its first index slowest, so it can
+        ! be used here as a column-major n_mode^2 by n_mode^2 matrix without a copy.
         V1 = 0.0_r8
         V2 = 0.0_r8
         do b1 = 1, dr%n_mode

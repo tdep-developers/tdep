@@ -167,7 +167,7 @@ module subroutine buildhelper(dh, wp, di, p, qp, dr, fc, fct, temperature, delta
     order2: block
         complex(r8), dimension(:, :), allocatable :: pretransform_rm2, pretransform_ir2
         complex(r8), dimension(:), allocatable :: pretransform_phi3
-        complex(r8), dimension(:), allocatable :: outerprod1, outerprod2
+        complex(r8), dimension(:), allocatable :: outerprod1
         !> Partial contractions of the three-phonon matrix element, see below
         complex(r8), dimension(:, :), allocatable :: xc1, xc2, xcm
         complex(r8) cv9(9), cv3(3)
@@ -178,7 +178,6 @@ module subroutine buildhelper(dh, wp, di, p, qp, dr, fc, fct, temperature, delta
         call mem%allocate(pretransform_ir2, [3, dr%n_mode**2], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%allocate(pretransform_phi3, dr%n_mode**3, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%allocate(outerprod1, dr%n_mode**2, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
-        call mem%allocate(outerprod2, dr%n_mode**3, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%allocate(xc1, [dr%n_mode**2, dr%n_mode], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%allocate(xc2, [dr%n_mode, dr%n_mode], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%allocate(xcm, [dr%n_mode, dr%n_mode], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
@@ -186,7 +185,6 @@ module subroutine buildhelper(dh, wp, di, p, qp, dr, fc, fct, temperature, delta
         pretransform_ir2 = 0.0_r8
         pretransform_phi3 = 0.0_r8
         outerprod1 = 0.0_r8
-        outerprod2 = 0.0_r8
 
         if (verbosity .gt. 0) then
             call lo_progressbar_init()
@@ -290,7 +288,6 @@ module subroutine buildhelper(dh, wp, di, p, qp, dr, fc, fct, temperature, delta
         call mem%deallocate(pretransform_ir2, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%deallocate(pretransform_phi3, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%deallocate(outerprod1, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
-        call mem%deallocate(outerprod2, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%deallocate(xc1, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%deallocate(xc2, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%deallocate(xcm, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
