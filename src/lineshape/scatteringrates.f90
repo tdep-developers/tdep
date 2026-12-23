@@ -45,8 +45,6 @@ type flathelper
     complex(r8), dimension(:, :, :), allocatable :: ugv2, ugv3
     !> pre-transformed matrix element
     complex(r8), dimension(:), allocatable :: ptf_phi
-    complex(r8), dimension(:), allocatable :: evp1
-    complex(r8), dimension(:), allocatable :: evp2
 end type
 
 contains
@@ -353,12 +351,6 @@ subroutine generate(sr, qpoint, ompoint, gpoint, qp, dr, uc, fc, fct, isoscatter
             allocate (fh%ptf_phi(dr%n_mode**3))
             fh%ptf_phi = 0.0_r8
 
-            ! Space for outer-producted eigenvectors?
-            allocate (fh%evp1(dr%n_mode**2))
-            allocate (fh%evp2(dr%n_mode**3))
-            fh%evp1 = 0.0_r8
-            fh%evp2 = 0.0_r8
-
             if (verbosity .gt. 0) then
                 t1 = walltime()
                 write (*, *) "... pretransformed and made temporary space (", tochar(t1 - t0), "s)"
@@ -427,7 +419,13 @@ subroutine generate(sr, qpoint, ompoint, gpoint, qp, dr, uc, fc, fct, isoscatter
             real(r8) :: t_up, t_tot
             real(r8), dimension(3) :: qv2, qv3
             complex(r8), dimension(:, :, :), allocatable :: psi_3ph_tmp
-            integer :: q, b1, b2, b3, ctr, l
+            !> The three indices of the matrix element peel off one at a time;
+            !> these hold the partial contractions. See the note at the first
+            !> use below.
+            complex(r8), dimension(:, :), allocatable :: xc1, xc2, xcm
+            complex(r8), dimension(:), allocatable :: xv2, xvm
+            logical :: owner
+            integer :: q, b1, b2, b3, ctr, l, i
 
             ! Some space
             t0 = walltime()
@@ -442,6 +440,7 @@ subroutine generate(sr, qpoint, ompoint, gpoint, qp, dr, uc, fc, fct, isoscatter
                 ! temporary array for scattering rates
                 allocate (psi_3ph_tmp(dr%n_mode, dr%n_mode, dr%n_mode))
                 psi_3ph_tmp = 0.0_r8
+                allocate (xc1(dr%n_mode**2, dr%n_mode), xv2(dr%n_mode), xvm(dr%n_mode))
 
                 ctr = 0
                 l = 0
@@ -462,21 +461,35 @@ subroutine generate(sr, qpoint, ompoint, gpoint, qp, dr, uc, fc, fct, isoscatter
 
                     ! get matrix elements for all modes
                     psi_3ph_tmp = 0.0_r8
-                    do b1 = 1, dr%n_mode
 
+                    ! One index off ptf at a time:
+                    !   psi_3ph(b1, b2, b3) = sum_ijk Phi_ijk u1_i(b1) u2_j(b2) conj(u2_k(b3)).
+                    ! At Gamma q3 = -q2, so the third eigenvector is the conjugate of
+                    ! the second. ptf arrives first index slowest, so it is already the
+                    ! n_mode^2 by n_mode matrix each step needs.
+                    !
+                    ! The (b1,b2) pairs are divided over ranks; xc1 = ptf u1 is formed
+                    ! only on ranks that own a pair of this q.
+                    owner = .false.
+                    do i = 1, dr%n_mode**2
+                        if (mod(l + i, mw%n) .eq. mw%r) then
+                            owner = .true.
+                            exit
+                        end if
+                    end do
+                    if (owner) then
+                        call zgemm('N', 'N', dr%n_mode**2, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
+                                   fh%ptf_phi, dr%n_mode**2, fh%ugv1, dr%n_mode, (0.0_r8, 0.0_r8), xc1, dr%n_mode**2)
+                    end if
+                    do b1 = 1, dr%n_mode
                         do b2 = 1, dr%n_mode
-                            ! MPI division
                             l = l + 1
                             if (mod(l, mw%n) .ne. mw%r) cycle
-                            fh%evp1 = 0.0_r8
-                            call zgeru(dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), fh%ugv2(:, b2, q), 1, fh%ugv1(:, b1), 1, fh%evp1, dr%n_mode)
-
-                            do b3 = 1, dr%n_mode
-                                fh%evp2 = 0.0_r8
-                                ! complicated conjugation thingy compared with the unsymmetric below.
-                                call zgerc(dr%n_mode, dr%n_mode*dr%n_mode, (1.0_r8, 0.0_r8), fh%ugv2(:, b3, q), 1, fh%evp1, 1, fh%evp2, dr%n_mode)
-                                psi_3ph_tmp(b1, b2, b3) = dot_product(fh%evp2, fh%ptf_phi)
-                            end do
+                            call zgemv('N', dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), xc1(:, b1), dr%n_mode, &
+                                       fh%ugv2(:, b2, q), 1, (0.0_r8, 0.0_r8), xv2, 1)
+                            call zgemv('C', dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), fh%ugv2(:, :, q), dr%n_mode, &
+                                       xv2, 1, (0.0_r8, 0.0_r8), xvm, 1)
+                            psi_3ph_tmp(b1, b2, :) = xvm
                         end do
 
                         if (verbosity .gt. 0) then
@@ -501,15 +514,20 @@ subroutine generate(sr, qpoint, ompoint, gpoint, qp, dr, uc, fc, fct, isoscatter
                     end if
                 end do
                 deallocate (psi_3ph_tmp)
+                deallocate (xc1, xv2, xvm)
             else
                 ! Not at Gamma, have to calculate all of them
                 ! Space for matrix elements
                 allocate (sr%psi_3ph(dr%n_mode, dr%n_mode, dr%n_mode, qp%n_full_point))
                 sr%psi_3ph = 0.0_r8
+                allocate (xc1(dr%n_mode**2, dr%n_mode), xc2(dr%n_mode, dr%n_mode), xcm(dr%n_mode, dr%n_mode))
 
-                ctr = 0
                 l = 0
                 do q = 1, qp%n_full_point
+                    ! Divided over q: the owning rank does the half-transform and
+                    ! the whole contraction for its q-points.
+                    l = l + 1
+                    if (mod(l, mw%n) .ne. mw%r) cycle
                     ! fetch q-vectors
                     qv2 = qp%ap(q)%r
                     qv3 = qvec3(:, q)
@@ -517,31 +535,34 @@ subroutine generate(sr, qpoint, ompoint, gpoint, qp, dr, uc, fc, fct, isoscatter
                     call pretransform_phi(fct, qv2, qv3, fh%ptf_phi)
                     !call fct%pretransform(qv2,qv3,fh%ptf_phi)
                     ! get matrix elements for all modes
+                    ! Same contraction as the Gamma branch, with the third eigenvector
+                    ! its own and no complex conjugate:
+                    !   psi_3ph(b1, b2, b3, q) = sum_ijk Phi_ijk u1_i(b1) u2_j(b2) u3_k(b3).
+                    call zgemm('N', 'N', dr%n_mode**2, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
+                               fh%ptf_phi, dr%n_mode**2, fh%ugv1, dr%n_mode, (0.0_r8, 0.0_r8), xc1, dr%n_mode**2)
                     do b1 = 1, dr%n_mode
+                        call zgemm('N', 'N', dr%n_mode, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
+                                   xc1(:, b1), dr%n_mode, fh%ugv2(:, :, q), dr%n_mode, &
+                                   (0.0_r8, 0.0_r8), xc2, dr%n_mode)
+                        call zgemm('T', 'N', dr%n_mode, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
+                                   fh%ugv3(:, :, q), dr%n_mode, xc2, dr%n_mode, &
+                                   (0.0_r8, 0.0_r8), xcm, dr%n_mode)
                         do b2 = 1, dr%n_mode
-                            ! MPI division
-                            l = l + 1
-                            if (mod(l, mw%n) .ne. mw%r) cycle
-                            fh%evp1 = 0.0_r8
-                            call zgeru(dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), fh%ugv2(:, b2, q), 1, fh%ugv1(:, b1), 1, fh%evp1, dr%n_mode)
-                            do b3 = 1, dr%n_mode
-                                fh%evp2 = 0.0_r8
-                                call zgeru(dr%n_mode, dr%n_mode*dr%n_mode, (1.0_r8, 0.0_r8), fh%ugv3(:, b3, q), 1, fh%evp1, 1, fh%evp2, dr%n_mode)
-                                fh%evp2 = conjg(fh%evp2)
-                                sr%psi_3ph(b1, b2, b3, q) = dot_product(fh%evp2, fh%ptf_phi)
-                            end do
+                        do b3 = 1, dr%n_mode
+                            sr%psi_3ph(b1, b2, b3, q) = xcm(b3, b2)
                         end do
-
-                        if (verbosity .gt. 0) then
-                            ctr = ctr + 1
-                            if (lo_trueNtimes(ctr, 127, qp%n_full_point*dr%n_mode)) then
-                                call lo_progressbar('... threephonon matrixelements', ctr, qp%n_full_point*dr%n_mode, walltime() - t0)
-                            end if
-                        end if
+                        end do
                     end do
+
+                    if (verbosity .gt. 0) then
+                        if (lo_trueNtimes(q, 127, qp%n_full_point)) then
+                            call lo_progressbar('... threephonon matrixelements', q, qp%n_full_point, walltime() - t0)
+                        end if
+                    end if
                 end do
                 ! sync across ranks
                 call mw%allreduce('sum', sr%psi_3ph)
+                deallocate (xc1, xc2, xcm)
 
             end if
 
