@@ -17,7 +17,7 @@ use type_forceconstant_thirdorder, only: lo_forceconstant_thirdorder
 use lo_dielectric_interaction, only: lo_dielectric_tensor
 use type_qpointmesh, only: lo_qpoint_mesh, lo_qpoint
 use type_phonon_dispersions, only: lo_phonon_dispersions, lo_phonon_dispersions_qpoint
-use type_symmetryoperation, only: lo_expandoperation_pair, lo_expandoperation_quartet
+use type_symmetryoperation, only: lo_expandoperation_pair, lo_expandoperation_quartet, lo_eigenvector_transformation_matrix
 use hdf5_wrappers, only: lo_hdf5_helper
 use fftw_wrappers, only: lo_abcd_convolution
 
@@ -289,12 +289,12 @@ subroutine generate(dir, wp, di, p, qp, dr, fc, fct, se, isf, opts, tmr, mw, mem
         type(lo_convolution_helper) :: ch
         integer, parameter :: nsigma = 8
         complex(r8), dimension(:), allocatable :: z0
-        complex(r8) :: eta
+        complex(r8), dimension(:, :), allocatable :: grfun
+        complex(r8) :: eta, c0
         real(r8), dimension(:, :, :), allocatable :: buf_part_IR_III
         real(r8), dimension(:, :), allocatable :: buf_raman_II
         real(r8), dimension(:, :), allocatable :: buf_ir_IIim, buf_ir_IIre
         real(r8), dimension(:, :), allocatable :: buf_ir_IIIim, buf_ir_IIIre
-        real(r8), dimension(:, :), allocatable :: grfun
         real(r8), dimension(:), allocatable :: sabfun, x, xs, y0, y1
         !real(r8), dimension(:,:), allocatable :: buf_spectral2
         !real(r8), dimension(:), allocatable :: buf_fpre,buf_om,buf_conv
@@ -334,7 +334,7 @@ subroutine generate(dir, wp, di, p, qp, dr, fc, fct, se, isf, opts, tmr, mw, mem
         buf_IR_IIIim = 0.0_r8
         buf_IR_IIIre = 0.0_r8
 
-        ! pre-fetch the imaginary part of the Green's function for each mode at Gamma
+        ! pre-fetch the Green's function for each mode at Gamma
         ctr = 0
         grfun = 0.0_r8
         do b1 = 1, dr%n_mode
@@ -347,7 +347,7 @@ subroutine generate(dir, wp, di, p, qp, dr, fc, fct, se, isf, opts, tmr, mw, mem
                 Z = se%energy_axis(ie)
                 dl = se%re_3ph(ie, b1) + se%re_4ph(ie, b1)
                 gm = se%im_3ph(ie, b1) + se%im_iso(ie, b1)
-                grfun(ie, b1) = aimag(diagonal_greensfunction(om1, Z, dl, gm))
+                grfun(ie, b1) = diagonal_greensfunction(om1, Z, dl, gm)
             end do
         end do
         call mw%allreduce('sum', grfun)
@@ -469,7 +469,7 @@ subroutine generate(dir, wp, di, p, qp, dr, fc, fct, se, isf, opts, tmr, mw, mem
                 sabfun = max(sabfun, 0.0_r8)
                 ! At this point we have:
                 ! sabfun       = the guy with the delta-functions for (b1,b2) = (b2,b1)
-                ! grfun1       = imaginary part of Green's function for all modes at Gamma
+                ! grfun        = Green's function for all modes at Gamma
                 if (di%n_eps_pair .gt. 0) then
                     ! Fetch second order Raman matrix elements
                     if (b1 .eq. b2) then
@@ -525,14 +525,6 @@ subroutine generate(dir, wp, di, p, qp, dr, fc, fct, se, isf, opts, tmr, mw, mem
         call mw%allreduce('sum', buf_IR_IIim)
         call mw%allreduce('sum', buf_part_IR_III)
 
-        ! Add the final touch to the III term
-        buf_IR_IIIim = 0.0_r8
-        do i = 1, 9
-        do b3 = 1, dr%n_mode
-            buf_IR_IIIim(:, i) = buf_IR_IIIim(:, i) + buf_part_IR_III(:, i, b3)*grfun(:, b3) !*dh%cmp_rmI(:,imode)
-        end do
-        end do
-
         ! Cleanup in the case of convolutions
         select case (opts%integrationtype)
         case (4:5)
@@ -565,6 +557,7 @@ subroutine generate(dir, wp, di, p, qp, dr, fc, fct, se, isf, opts, tmr, mw, mem
         eta = lo_imag*(x(2) - x(1))*1E-10_r8  ! small imaginary thing to avoid divergence
         buf_IR_IIre = 0.0_r8
         buf_IR_IIIre = 0.0_r8
+        buf_IR_IIIim = 0.0_r8
 
         ctr = 0
         do ia = 1, 9
@@ -572,20 +565,25 @@ subroutine generate(dir, wp, di, p, qp, dr, fc, fct, se, isf, opts, tmr, mw, mem
                 ctr = ctr + 1
                 if (mod(ctr, mw%n) .ne. mw%r) cycle
                 xp = x(ie)
-                z0 = xp**2 - xs + eta
+                z0 = xs - xp**2 + eta
                 y0 = buf_IR_IIim(:, ia)*x
                 y0 = real(y0/z0, r8)
-                y1 = buf_IR_IIIim(:, ia)*x
-                y1 = real(y1/z0, r8)
-
                 buf_IR_IIre(ie, ia) = lo_trapezoid_integration(x, y0)
-                buf_IR_IIIre(ie, ia) = lo_trapezoid_integration(x, y1)
+
+                ! III is the pair part times the Green's function, both complex
+                do b3 = 1, dr%n_mode
+                    y1 = buf_part_IR_III(:, ia, b3)*x
+                    y1 = real(y1/z0, r8)
+                    c0 = cmplx(lo_trapezoid_integration(x, y1)*2/lo_pi, buf_part_IR_III(ie, ia, b3), r8)*grfun(ie, b3)
+                    buf_IR_IIIre(ie, ia) = buf_IR_IIIre(ie, ia) + real(c0, r8)
+                    buf_IR_IIIim(ie, ia) = buf_IR_IIIim(ie, ia) + aimag(c0)
+                end do
             end do
         end do
         call mw%allreduce('sum', buf_IR_IIre)
         call mw%allreduce('sum', buf_IR_IIIre)
+        call mw%allreduce('sum', buf_IR_IIIim)
         buf_IR_IIre = buf_IR_IIre*2/lo_pi ! 2/pi is part of the KK transform
-        buf_IR_IIIre = buf_IR_IIIre*2/lo_pi
 
         if (verbosity .gt. 0) then
             t1 = walltime()
@@ -646,6 +644,7 @@ subroutine generate(dir, wp, di, p, qp, dr, fc, fct, se, isf, opts, tmr, mw, mem
         dir%chi_tensor_one = dir%chi_tensor_one/p%volume
         dir%chi_tensor_one_sph = dir%chi_tensor_one_sph/p%volume
         dir%chi_tensor_two = dir%chi_tensor_two*2.0_r8/p%volume
+        dir%chi_tensor_three = -dir%chi_tensor_three*6.0_r8/p%volume
 
         dir%I_tensor_zero = dir%I_tensor_zero/lo_twopi
         dir%I_tensor_one = dir%I_tensor_one/lo_twopi
