@@ -224,7 +224,7 @@ module subroutine buildhelper(dh, wp, di, p, qp, dr, fc, fct, temperature, delta
                 ! And get the actual matrix elements
                 call zgemv('N', 9, dr%n_mode*dr%n_mode, (1.0_r8, 0.0_r8), pretransform_rm2, 9, outerprod1, 1, (0.0_r8, 0.0_r8), cv9, 1)
                 call zgemv('N', 3, dr%n_mode*dr%n_mode, (1.0_r8, 0.0_r8), pretransform_ir2, 3, outerprod1, 1, (0.0_r8, 0.0_r8), cv3, 1)
-                buf_ir_2(:, ib1, ib2, iq) = cv3
+                buf_ir_2(:, ib1, ib2, iq) = cv3*0.5_r8 ! 1/2 from the expansion, since Z_pair is dZ/du
                 buf_raman_2(:, ib1, ib2, iq) = cv9
             end do
             end do

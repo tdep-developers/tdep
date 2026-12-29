@@ -572,7 +572,7 @@ subroutine generate(dir, wp, di, p, qp, dr, fc, fct, se, isf, opts, tmr, mw, mem
                 ctr = ctr + 1
                 if (mod(ctr, mw%n) .ne. mw%r) cycle
                 xp = x(ie)
-                z0 = xp**2 - xs + eta
+                z0 = xs - xp**2 + eta
                 y0 = buf_IR_IIim(:, ia)*x
                 y0 = real(y0/z0, r8)
                 y1 = buf_IR_IIIim(:, ia)*x
