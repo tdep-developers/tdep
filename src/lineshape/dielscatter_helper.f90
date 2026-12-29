@@ -38,6 +38,7 @@ module subroutine buildhelper(dh, wp, di, p, qp, dr, fc, fct, temperature, delta
     complex(r8), dimension(:, :, :, :), allocatable :: buf_ir_2
     complex(r8), dimension(:, :, :, :), allocatable :: buf_raman_2
     complex(r8), dimension(:, :, :, :), allocatable :: buf_phi
+    complex(r8), dimension(:, :, :), allocatable :: rot_gamma
     real(r8), dimension(:, :, :), allocatable :: sym9, sym81
 
     t0 = walltime()
@@ -77,7 +78,9 @@ module subroutine buildhelper(dh, wp, di, p, qp, dr, fc, fct, temperature, delta
         call mem%allocate(sym81, [81, 81, p%sym%n], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         sym9 = 0.0_r8
         sym81 = 0.0_r8
+        call mem%allocate(rot_gamma, [dr%n_mode, dr%n_mode, p%sym%n], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         do i = 1, p%sym%n
+            call lo_eigenvector_transformation_matrix(rot_gamma(:, :, i), p%rcart, [0.0_r8, 0.0_r8, 0.0_r8], p%sym%op(i))
             sym9(:, :, i) = lo_expandoperation_pair(p%sym%op(i)%m)
             sym81(:, :, i) = lo_expandoperation_quartet(p%sym%op(i)%m)
         end do
@@ -169,16 +172,15 @@ module subroutine buildhelper(dh, wp, di, p, qp, dr, fc, fct, temperature, delta
         complex(r8), dimension(:), allocatable :: pretransform_phi3
         complex(r8), dimension(:), allocatable :: outerprod1
         !> Partial contractions of the three-phonon matrix element, see below
-        complex(r8), dimension(:, :), allocatable :: xc1, xc2, xcm
+        complex(r8), dimension(:, :), allocatable :: xc2, xcm
         complex(r8) cv9(9), cv3(3)
         real(r8), dimension(3) :: qv1, qv2
-        integer :: ctr, ib1, ib2, ib3, iq
+        integer :: ctr, ib1, ib2, ialpha, i, iq
 
         call mem%allocate(pretransform_rm2, [9, dr%n_mode**2], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%allocate(pretransform_ir2, [3, dr%n_mode**2], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%allocate(pretransform_phi3, dr%n_mode**3, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%allocate(outerprod1, dr%n_mode**2, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
-        call mem%allocate(xc1, [dr%n_mode**2, dr%n_mode], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%allocate(xc2, [dr%n_mode, dr%n_mode], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%allocate(xcm, [dr%n_mode, dr%n_mode], persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         pretransform_rm2 = 0.0_r8
@@ -230,44 +232,19 @@ module subroutine buildhelper(dh, wp, di, p, qp, dr, fc, fct, temperature, delta
             end do
 
             ! And now the three-phonon guys. There is a chance that this is correct.
-            ! One index off ptf at a time, as in free energy. Things to
-            ! keep: the conjugation sits on ugv's third factor (nowhere else),
-            ! and ptf arrives first index slowest so it needs no repack.
-            call zgemm('N', 'N', dr%n_mode**2, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
-                       pretransform_phi3, dr%n_mode**2, dh%ugv_gamma, dr%n_mode, &
-                       (0.0_r8, 0.0_r8), xc1, dr%n_mode**2)
-            do ib3 = 1, dr%n_mode ! mode at Gamma!
+            ! One index off ptf at a time, as in free energy. Only the third
+            ! eigenvector is conjugated. The first (slowest) index of ptf belongs
+            ! to Gamma and stays open here. It is rotated with q further down, and
+            ! then projected on the modes at Gamma.
+            do ialpha = 1, dr%n_mode
+                i = (ialpha - 1)*dr%n_mode**2
                 call zgemm('N', 'N', dr%n_mode, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
-                           xc1(:, ib3), dr%n_mode, dh%ugv(:, :, iq), dr%n_mode, &
+                           pretransform_phi3(i + 1), dr%n_mode, dh%ugv(:, :, iq), dr%n_mode, &
                            (0.0_r8, 0.0_r8), xc2, dr%n_mode)
                 call zgemm('C', 'N', dr%n_mode, dr%n_mode, dr%n_mode, (1.0_r8, 0.0_r8), &
                            dh%ugv(:, :, iq), dr%n_mode, xc2, dr%n_mode, &
                            (0.0_r8, 0.0_r8), xcm, dr%n_mode)
-            do ib1 = 1, dr%n_mode ! mode at q
-                do ib2 = 1, dr%n_mode ! mode at -q
-                    if (wp%omega(ib2) .lt. lo_freqtol) cycle
-                    buf_phi(ib1, ib2, ib3, iq) = xcm(ib2, ib1)
-                    ! ! Calculate stupid matrix elements to see if I got this somewhat right? Seems like it.
-                    ! omega(1)=wp%omega(ib3)
-                    ! omega(2)=dr%iq(iq)%omega(ib1)
-                    ! omega(3)=dr%iq(iq)%omega(ib2)
-                    ! if ( minval(omega) .lt. lo_freqtol ) cycle
-                    !
-                    ! egv(:,1)=wp%egv(:,ib3)
-                    ! egv(:,2)=dr%iq(iq)%egv(:,ib1)
-                    ! egv(:,3)=conjg(dr%iq(iq)%egv(:,ib2))
-                    ! c0=fct%scatteringamplitude(omega,egv,-qv1*lo_twopi,-qv2*lo_twopi)
-                    ! c1=buf_phi(ib1,ib2,ib3,iq)*6.0_r8*2.0_r8**(3.0_r8/2.0_r8)
-                    !
-                    ! if ( abs(c0) .lt. 1E-15_r8 ) cycle
-                    !
-                    ! write(*,*) 'bbb',ib1,ib2,ib3
-                    ! write(*,*) c0
-                    ! write(*,*) c1
-                    ! write(*,*) c1/c0
-                    ! write(*,*) c0/c1
-                end do
-            end do
+                buf_phi(ialpha, :, :, iq) = transpose(xcm)
             end do
 
             if (verbosity .gt. 0 .and. iq .lt. qp%n_irr_point) then
@@ -277,6 +254,7 @@ module subroutine buildhelper(dh, wp, di, p, qp, dr, fc, fct, temperature, delta
 
         call mw%allreduce('sum', buf_ir_2)
         call mw%allreduce('sum', buf_raman_2)
+        call mw%allreduce('sum', buf_phi)
 
         if (verbosity .gt. 0) then
             t1 = walltime()
@@ -288,7 +266,6 @@ module subroutine buildhelper(dh, wp, di, p, qp, dr, fc, fct, temperature, delta
         call mem%deallocate(pretransform_ir2, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%deallocate(pretransform_phi3, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%deallocate(outerprod1, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
-        call mem%deallocate(xc1, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%deallocate(xc2, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
         call mem%deallocate(xcm, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
     end block order2
@@ -297,6 +274,9 @@ module subroutine buildhelper(dh, wp, di, p, qp, dr, fc, fct, temperature, delta
     compound: block
         real(r8), dimension(81) :: m81a, m81b, m81c
         real(r8), dimension(9) :: m9a, m9b, m9c
+        complex(r8), dimension(dr%n_mode) :: cv1
+        complex(r8), dimension(3) :: cv0
+        complex(r8) :: c0
         integer :: iq, ctr
         integer :: ix, iy, iz, iu, ia, ib, ii, iop, i, ib1, ib2, ib3
 
@@ -394,28 +374,23 @@ module subroutine buildhelper(dh, wp, di, p, qp, dr, fc, fct, temperature, delta
 
                 ! Annoying guys with three indices
                 if (di%n_Z_singlet .gt. 0 .and. di%n_Z_pair .gt. 0) then
-                    do ib3 = 1, dr%n_mode ! mode at Gamma
-                        if (wp%omega(ib3) .lt. lo_freqtol) cycle
-                        do ix = 1, 3
-                        do iy = 1, 3
-                            ia = (ix - 1)*3 + iy
-                            m9a(ia) = real(buf_ir_2(ix, ib1, ib2, iq)*buf_ir_1(iy, ib3), r8)
-                            m9b(ia) = aimag(buf_ir_2(iy, ib1, ib2, iq)*buf_ir_1(ix, ib3)) !,r8)
+                    do i = 1, qp%ip(iq)%n_full_point
+                        ! time reversal only conjugates, the real part is the same
+                        iop = abs(qp%ip(iq)%operation_full_point(i))
+                        cv0 = matmul(p%sym%op(iop)%m, buf_ir_2(:, ib1, ib2, iq))
+                        cv1 = matmul(rot_gamma(:, :, iop), buf_phi(:, ib1, ib2, iq))
+                        do ib3 = 1, dr%n_mode ! mode at Gamma
+                            if (wp%omega(ib3) .lt. lo_freqtol) cycle
+                            c0 = conjg(sum(cv1*dh%ugv_gamma(:, ib3)))
+                            do ix = 1, 3
+                            do iy = 1, 3
+                                ia = (ix - 1)*3 + iy
+                                ! real part last, the eigenvector phases only cancel in the full product
+                                dh%cmp_irIII(ia, ib1, ib2, ib3, iq) = dh%cmp_irIII(ia, ib1, ib2, ib3, iq) + &
+                                    real(c0*(cv0(ix)*buf_ir_1(iy, ib3) + cv0(iy)*buf_ir_1(ix, ib3)), r8)/real(qp%ip(iq)%n_full_point, r8)
+                            end do
+                            end do
                         end do
-                        end do
-                        m9c = 0.0_r8
-                        do i = 1, qp%ip(iq)%n_full_point
-                            iop = qp%ip(iq)%operation_full_point(i)
-                            ! No idea how this works. Uuuh.
-                            if (iop .gt. 0) then
-                                call dgemv('N', 9, 9, 1.0_r8, sym9(:, :, iop), 9, m9a, 1, 1.0_r8, m9c, 1)
-                            else
-                                call dgemv('N', 9, 9, 1.0_r8, sym9(:, :, -iop), 9, m9b, 1, 1.0_r8, m9c, 1)
-                            end if
-                        end do
-                        m9c = m9c*real(buf_phi(ib1, ib2, ib3, iq), r8)/real(qp%ip(iq)%n_full_point, r8)
-                        dh%cmp_irIII(:, ib1, ib2, ib3, iq) = m9c
-
                     end do
                 end if
             end do
@@ -506,6 +481,7 @@ module subroutine buildhelper(dh, wp, di, p, qp, dr, fc, fct, temperature, delta
     call mem%deallocate(buf_phi, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
     call mem%deallocate(sym9, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
     call mem%deallocate(sym81, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
+    call mem%deallocate(rot_gamma, persistent=.false., scalable=.false., file=__FILE__, line=__LINE__)
 end subroutine
 
 subroutine spherically_averaged_firstorder_IR_matrixelements(fc, p, di, sym9, cmp, mw, mem)
